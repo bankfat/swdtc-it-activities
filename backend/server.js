@@ -14,13 +14,31 @@ const JWT_SECRET = process.env.JWT_SECRET || 'it_club_secret_key_2026';
 const uploadDir = path.join(__dirname, 'uploads');
 if (!fs.existsSync(uploadDir)) fs.mkdirSync(uploadDir, { recursive: true });
 
-app.use(cors());
+// ตั้งค่า CORS ให้รองรับ Frontend (เช่น Cloudflare Pages / localhost)
+const allowedOrigins = (process.env.CORS_ORIGIN || '')
+  .split(',')
+  .map((s) => s.trim())
+  .filter(Boolean);
+
+app.use(
+  cors({
+    origin: (origin, callback) => {
+      if (!origin) return callback(null, true);
+      if (allowedOrigins.length === 0) return callback(null, true);
+      if (allowedOrigins.includes(origin) || origin.endsWith('.pages.dev')) {
+        return callback(null, true);
+      }
+      return callback(new Error('Not allowed by CORS'));
+    },
+    credentials: true
+  })
+);
+
 app.use(express.json({ limit: '25mb' }));
 app.use(express.urlencoded({ extended: true, limit: '25mb' }));
 
-// เสิร์ฟไฟล์รูปภาพและหน้าเว็บ Frontend
+// เสิร์ฟไฟล์รูปภาพหลักฐาน
 app.use('/uploads', express.static(uploadDir));
-app.use(express.static(path.join(__dirname, 'public')));
 
 const storage = multer.diskStorage({
   destination: (req, file, cb) => cb(null, uploadDir),
@@ -94,7 +112,11 @@ app.post('/api/auth/login', async (req, res) => {
     }
     const { password: _, ...safeUser } = user;
     safeUser.active = Boolean(safeUser.active);
-    const token = jwt.sign({ id: user.id, username: user.username, role: user.role, full_name: user.full_name }, JWT_SECRET, { expiresIn: '7d' });
+    const token = jwt.sign(
+      { id: user.id, username: user.username, role: user.role, full_name: user.full_name },
+      JWT_SECRET,
+      { expiresIn: '7d' }
+    );
     await addLog(user.full_name, user.role, 'เข้าสู่ระบบ', `เข้าสู่ระบบด้วยบัญชี ${user.username}`);
     res.json({ token, user: safeUser });
   } catch (err) {
@@ -107,13 +129,24 @@ app.post('/api/auth/login', async (req, res) => {
 });
 
 app.get('/api/auth/users', authMiddleware, async (req, res) => {
-  const [rows] = await pool.query('SELECT id, username, full_name, role, student_code, class_room, phone, email, avatar_url, active FROM users ORDER BY id ASC');
-  res.json(rows.map(u => ({ ...u, active: Boolean(u.active) })));
+  const [rows] = await pool.query(
+    'SELECT id, username, full_name, role, student_code, class_room, phone, email, avatar_url, active FROM users ORDER BY id ASC'
+  );
+  res.json(rows.map((u) => ({ ...u, active: Boolean(u.active) })));
 });
 
 app.post('/api/auth/users', authMiddleware, async (req, res) => {
   try {
-    const { username, password, full_name, role = 'student', student_code = '', class_room = '', phone = '', email = '' } = req.body;
+    const {
+      username,
+      password,
+      full_name,
+      role = 'student',
+      student_code = '',
+      class_room = '',
+      phone = '',
+      email = ''
+    } = req.body;
     const defaultPass = password || (role === 'student' ? '1234' : 'teacher123');
     await pool.query(
       'INSERT INTO users (username, password, full_name, role, student_code, class_room, phone, email, active) VALUES (?, ?, ?, ?, ?, ?, ?, ?, TRUE)',
@@ -171,7 +204,10 @@ app.put('/api/auth/profile', authMiddleware, async (req, res) => {
     'UPDATE users SET full_name=?, student_code=?, class_room=?, phone=?, email=?, avatar_url=? WHERE id=?',
     [full_name, student_code || '', class_room || '', phone || '', email || '', avatar_url || '', req.user.id]
   );
-  const [rows] = await pool.query('SELECT id, username, full_name, role, student_code, class_room, phone, email, avatar_url, active FROM users WHERE id = ?', [req.user.id]);
+  const [rows] = await pool.query(
+    'SELECT id, username, full_name, role, student_code, class_room, phone, email, avatar_url, active FROM users WHERE id = ?',
+    [req.user.id]
+  );
   res.json({ message: 'บันทึกข้อมูลโปรไฟล์เรียบร้อยแล้ว', user: rows[0] });
 });
 
@@ -188,20 +224,46 @@ app.put('/api/auth/password', authMiddleware, async (req, res) => {
 // ==================== ACTIVITIES ====================
 app.get('/api/activities', authMiddleware, async (req, res) => {
   const [rows] = await pool.query('SELECT * FROM activities ORDER BY activity_date DESC, id DESC');
-  res.json(rows.map(a => ({ ...a, is_makeup: Boolean(a.is_makeup) })));
+  res.json(rows.map((a) => ({ ...a, is_makeup: Boolean(a.is_makeup) })));
 });
 
 app.post('/api/activities', authMiddleware, async (req, res) => {
   const {
-    title, category, status = 'open', activity_date, activity_time,
-    deadline_date, max_participants = 40, hours = 3, location,
-    organizer, description, objectives = '', cover_image = '', is_makeup = false
+    title,
+    category,
+    status = 'open',
+    activity_date,
+    activity_time,
+    deadline_date,
+    max_participants = 40,
+    hours = 3,
+    location,
+    organizer,
+    description,
+    objectives = '',
+    cover_image = '',
+    is_makeup = false
   } = req.body;
 
   await pool.query(
     `INSERT INTO activities (title, category, status, activity_date, activity_time, deadline_date, max_participants, hours, location, organizer, description, objectives, cover_image, is_makeup)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    [title, category, status, activity_date, activity_time, deadline_date || activity_date, max_participants, hours, location, organizer, description, objectives, cover_image, Boolean(is_makeup)]
+    [
+      title,
+      category,
+      status,
+      activity_date,
+      activity_time,
+      deadline_date || activity_date,
+      max_participants,
+      hours,
+      location,
+      organizer,
+      description,
+      objectives,
+      cover_image,
+      Boolean(is_makeup)
+    ]
   );
   await notifyRole('student', '📢 กิจกรรมชมรมใหม่', `เปิดรับสมัครกิจกรรม "${title}" วันที่ ${activity_date}`);
   await addLog(req.user.full_name, req.user.role, 'ประกาศกิจกรรม', `สร้างกิจกรรม "${title}"`);
@@ -286,7 +348,10 @@ app.post('/api/activities/:id/participate', authMiddleware, upload.single('evide
     const note = req.body.note || '';
 
     await pool.query('INSERT IGNORE INTO enrollments (activity_id, student_id) VALUES (?, ?)', [req.params.id, req.user.id]);
-    const [existing] = await pool.query('SELECT id FROM participations WHERE activity_id = ? AND student_id = ?', [req.params.id, req.user.id]);
+    const [existing] = await pool.query('SELECT id FROM participations WHERE activity_id = ? AND student_id = ?', [
+      req.params.id,
+      req.user.id
+    ]);
 
     if (existing[0]) {
       await pool.query(
@@ -319,12 +384,18 @@ app.put('/api/activities/participations/:id/review', authMiddleware, async (req,
     [req.params.id]
   );
   if (pRows[0]) {
-    const msg = status === 'approved'
-      ? `หลักฐานกิจกรรม "${pRows[0].title}" ได้รับการอนุมัติแล้ว`
-      : `หลักฐานกิจกรรม "${pRows[0].title}" ไม่ผ่านการอนุมัติ (${reject_reason || 'กรุณาส่งใหม่'})`;
+    const msg =
+      status === 'approved'
+        ? `หลักฐานกิจกรรม "${pRows[0].title}" ได้รับการอนุมัติแล้ว`
+        : `หลักฐานกิจกรรม "${pRows[0].title}" ไม่ผ่านการอนุมัติ (${reject_reason || 'กรุณาส่งใหม่'})`;
     await pool.query(
       'INSERT INTO notifications (user_id, title, message, created_at) VALUES (?, ?, ?, ?)',
-      [pRows[0].student_id, status === 'approved' ? '✅ อนุมัติหลักฐานแล้ว' : '❌ หลักฐานไม่ผ่านการอนุมัติ', msg, nowStr()]
+      [
+        pRows[0].student_id,
+        status === 'approved' ? '✅ อนุมัติหลักฐานแล้ว' : '❌ หลักฐานไม่ผ่านการอนุมัติ',
+        msg,
+        nowStr()
+      ]
     );
   }
 
@@ -334,8 +405,11 @@ app.put('/api/activities/participations/:id/review', authMiddleware, async (req,
 
 // ==================== NOTIFICATIONS ====================
 app.get('/api/notifications', authMiddleware, async (req, res) => {
-  const [rows] = await pool.query('SELECT * FROM notifications WHERE user_id = ? ORDER BY created_at DESC, id DESC LIMIT 50', [req.user.id]);
-  res.json(rows.map(n => ({ ...n, is_read: Boolean(n.is_read) })));
+  const [rows] = await pool.query(
+    'SELECT * FROM notifications WHERE user_id = ? ORDER BY created_at DESC, id DESC LIMIT 50',
+    [req.user.id]
+  );
+  res.json(rows.map((n) => ({ ...n, is_read: Boolean(n.is_read) })));
 });
 
 app.put('/api/notifications/read-all', authMiddleware, async (req, res) => {
